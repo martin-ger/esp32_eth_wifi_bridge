@@ -112,6 +112,20 @@ With the INT/RST solder bridges open (factory state) the defaults use `INT=-1` (
 
 ---
 
+## STA Mode (bridge to an existing WiFi)
+
+Instead of acting as an access point, the bridge can join an existing WiFi network and bridge it to the Ethernet port:
+
+```
+set_wifi_mode sta
+set_sta MyHomeWiFi MyPassword
+restart
+```
+
+An 802.11 station can only exchange frames with its AP using its own MAC address, so the bridge performs **MAC-NAT**: outgoing frames from wired devices get the WiFi MAC as Ethernet source (including the ARP sender address), and unicast replies are mapped back to the right wired device by IPv4 address (`sta_nat` shows the table, up to 16 devices). DHCP requests get the broadcast flag so the upstream server's replies reach the wired device. The bridge itself uses the WiFi MAC, so its management IP works from the upstream network.
+
+Limitations: IPv4/ARP only (no IPv6), the built-in DHCP server and the AP are disabled in this mode, and WiFi throughput applies. Switch back with `set_wifi_mode ap`.
+
 ## Web Interface
 
 Access the web interface from any device connected to the WiFi AP or the Ethernet network. The default address is `http://<management-ip>` or if the client supports mDNS `http://esp32-bridge.local` (if you use the default hostname for the device).

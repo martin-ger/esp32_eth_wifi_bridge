@@ -48,6 +48,15 @@ int set_mgmt_ip(int argc, char **argv);
 int set_ap(int argc, char **argv);
 int set_ap_mac(int argc, char **argv);
 
+// WiFi operating mode: false = AP (default), true = STA uplink bridged to Ethernet
+// via MAC-NAT (NVS key "wifi_mode": 0 = AP, 1 = STA).
+extern bool     wifi_sta_mode;
+extern char    *sta_ssid;               // NVS "sta_ssid"
+extern char    *sta_passwd;             // NVS "sta_passwd"
+
+// STA-mode MAC-NAT table (netif_hooks.c)
+void sta_nat_print(void);
+
 // AP disable flag (persisted in NVS as "ap_disabled")
 extern bool ap_disabled;
 

@@ -62,6 +62,7 @@ static const char *TAG = "cmd_router";
 static void register_set_hostname(void);
 static void register_dhcps(void);
 static void register_set_ap_mac_only(void);
+static void register_wifi_mode_cmds(void);
 static void register_set_mgmt_ip(void);
 static void register_set_ap(void);
 static void register_set_ap_hidden(void);
@@ -283,10 +284,78 @@ esp_err_t set_config_param_blob(const char* name, const void* data, size_t len)
     return err;
 }
 
+/* ---- STA (MAC-NAT) mode commands ---- */
+
+/* 'set_wifi_mode ap|sta' */
+static int set_wifi_mode_cmd(int argc, char **argv)
+{
+    if (argc < 2) {
+        printf("WiFi mode: %s\nUsage: set_wifi_mode <ap|sta>  (restart to apply)\n",
+               wifi_sta_mode ? "sta" : "ap");
+        return 0;
+    }
+    int val;
+    if (strcmp(argv[1], "ap") == 0) val = 0;
+    else if (strcmp(argv[1], "sta") == 0) val = 1;
+    else { printf("Usage: set_wifi_mode <ap|sta>\n"); return 1; }
+
+    esp_err_t err = set_config_param_int("wifi_mode", val);
+    if (err != ESP_OK) return err;
+    printf("WiFi mode set to %s. Restart to apply.\n", val ? "sta" : "ap");
+    if (val == 1) {
+        printf("Note: STA mode joins an existing WiFi and bridges the wired side to it (IPv4/ARP,\n"
+               "      MAC-NAT). Set the uplink with 'set_sta <ssid> [<passwd>]'. The built-in DHCP\n"
+               "      server is disabled; the upstream DHCP server serves the wired clients.\n");
+    }
+    return 0;
+}
+
+/* 'set_sta <ssid> [<passwd>]' */
+static int set_sta_cmd(int argc, char **argv)
+{
+    if (argc < 2 || argc > 3) {
+        printf("Usage: set_sta <ssid> [<passwd>]   (omitted passwd = open network)\n");
+        return 1;
+    }
+    preprocess_string(argv[1]);
+    const char *pw = (argc == 3) ? argv[2] : "";
+    if (argc == 3) preprocess_string(argv[2]);
+    if (strlen(argv[1]) == 0 || strlen(argv[1]) > 32 || strlen(pw) > 63) {
+        printf("Invalid SSID (1-32 chars) or password (max 63 chars).\n");
+        return 1;
+    }
+    esp_err_t err = set_config_param_str("sta_ssid", argv[1]);
+    if (err == ESP_OK) err = set_config_param_str("sta_passwd", pw);
+    if (err == ESP_OK) printf("STA uplink '%s' stored. Restart to apply.\n", argv[1]);
+    return err;
+}
+
+/* 'sta_nat' - show the wired-client IP -> MAC table */
+static int sta_nat_cmd(int argc, char **argv)
+{
+    if (!wifi_sta_mode) {
+        printf("Not in STA mode.\n");
+        return 0;
+    }
+    sta_nat_print();
+    return 0;
+}
+
+static void register_wifi_mode_cmds(void)
+{
+    const esp_console_cmd_t c1 = { .command = "set_wifi_mode", .help = "Select WiFi mode: ap (access point) or sta (uplink to existing WiFi, MAC-NAT bridge)", .hint = NULL, .func = &set_wifi_mode_cmd };
+    const esp_console_cmd_t c2 = { .command = "set_sta", .help = "Set upstream WiFi SSID/password used in STA mode", .hint = NULL, .func = &set_sta_cmd };
+    const esp_console_cmd_t c3 = { .command = "sta_nat", .help = "STA mode: show MAC-NAT table (wired client IP -> MAC)", .hint = NULL, .func = &sta_nat_cmd };
+    ESP_ERROR_CHECK( esp_console_cmd_register(&c1) );
+    ESP_ERROR_CHECK( esp_console_cmd_register(&c2) );
+    ESP_ERROR_CHECK( esp_console_cmd_register(&c3) );
+}
+
 void register_router(void)
 {
     register_show();
     register_set_ap_mac_only();
+    register_wifi_mode_cmds();
     register_set_mgmt_ip();
     register_set_ap();
     register_bytes();
@@ -1024,7 +1093,13 @@ static int show(int argc, char **argv)
         }
         printf("  Hostname: %s\n", (hostname && hostname[0]) ? hostname : "(default)");
 
-        printf("\nAP Settings:\n");
+        printf("\nWiFi Mode: %s\n", wifi_sta_mode ? "STA uplink (bridged with Ethernet, MAC-NAT)" : "AP");
+        if (wifi_sta_mode) {
+            printf("  STA SSID: %s\n", (sta_ssid && sta_ssid[0]) ? sta_ssid : "<not set>");
+            printf("  STA Password: %s\n", (sta_passwd && sta_passwd[0]) ? (hide_pw ? "***" : sta_passwd) : "<open>");
+        }
+
+        printf("\nAP Settings%s:\n", wifi_sta_mode ? " (inactive in STA mode)" : "");
         printf("  SSID: %s\n", cfg_ap_ssid != NULL ? cfg_ap_ssid : "<undef>");
         printf("  Password: %s\n", cfg_ap_passwd == NULL ? "<undef>" : hide_pw ? "***" : cfg_ap_passwd);
         {
@@ -1646,6 +1721,10 @@ static void register_set_wifi_country(void)
 /* 'ap' command - enable/disable AP interface dynamically */
 static int ap_cmd(int argc, char **argv)
 {
+    if (wifi_sta_mode) {
+        printf("Not available: device is in STA mode (use 'set_wifi_mode ap' and restart).\n");
+        return 0;
+    }
     if (argc < 2) {
         wifi_mode_t mode = WIFI_MODE_NULL;
         esp_wifi_get_mode(&mode);
