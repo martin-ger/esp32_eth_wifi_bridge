@@ -237,36 +237,78 @@ typedef struct {
     SemaphoreHandle_t done;
 } br_add_port_ctx_t;
 
+static br_add_port_ctx_t br_ctx;   // static: a timed-out callback may still run later
+
 static void br_add_port_cb(void *arg)   // runs on the tcpip thread
 {
     br_add_port_ctx_t *ctx = (br_add_port_ctx_t *)arg;
-    ctx->err = bridgeif_add_port(ctx->bridge, ctx->port);
+    // The lwIP bridge netif is only initialised (bridgeif_init) when the glue starts
+    // it, i.e. at the first Ethernet link-up; bridgeif_add_port() asserts before that.
+    ctx->err = (ctx->bridge->state == NULL) ? ERR_INPROGRESS
+                                            : bridgeif_add_port(ctx->bridge, ctx->port);
     xSemaphoreGive(ctx->done);
 }
 
-static bool bridge_add_sta_port(esp_netif_t *bridge_netif, esp_netif_t *sta_netif)
+/* Boot-loop guard: "sta_pending" is set before the STA is started and cleared once the
+ * STA port is in the bridge (or after 60 s of uptime). If the flag is still set at the
+ * next boot, the previous STA start crashed and the device reverts to AP mode. */
+static void sta_pending_clear(void)
 {
-    br_add_port_ctx_t ctx = {
-        .bridge = esp_netif_get_netif_impl(bridge_netif),
-        .port   = esp_netif_get_netif_impl(sta_netif),
-        .err    = ERR_VAL,
-        .done   = xSemaphoreCreateBinary(),
-    };
-    if (ctx.bridge == NULL || ctx.port == NULL || ctx.done == NULL) {
-        ESP_LOGE(TAG, "STA bridge port: missing lwIP netif (bridge=%p sta=%p)", ctx.bridge, ctx.port);
-        if (ctx.done) vSemaphoreDelete(ctx.done);
-        return false;
+    set_config_param_int("sta_pending", 0);
+}
+
+static void sta_pending_timer_cb(void *arg)
+{
+    sta_pending_clear();
+}
+
+static void revert_to_ap_and_restart(const char *why)
+{
+    ESP_LOGE(TAG, "STA mode failed (%s) - reverting to AP mode and restarting", why);
+    set_config_param_int("wifi_mode", 0);
+    sta_pending_clear();
+    vTaskDelay(pdMS_TO_TICKS(200));
+    esp_restart();
+}
+
+static void bridge_sta_port_task(void *arg)
+{
+    br_ctx.bridge = esp_netif_get_netif_impl(br_netif);
+    br_ctx.port   = esp_netif_get_netif_impl(wifi_port_netif);
+    br_ctx.done   = xSemaphoreCreateBinary();
+    if (br_ctx.bridge == NULL || br_ctx.port == NULL || br_ctx.done == NULL) {
+        revert_to_ap_and_restart("missing lwIP netif for bridge or STA");
     }
-    bool ok = false;
-    if (tcpip_callback(br_add_port_cb, &ctx) == ERR_OK &&
-        xSemaphoreTake(ctx.done, pdMS_TO_TICKS(3000)) == pdTRUE) {
-        ok = (ctx.err == ERR_OK);
-        if (!ok) ESP_LOGE(TAG, "bridgeif_add_port(STA) failed: err %d", (int)ctx.err);
-    } else {
-        ESP_LOGE(TAG, "bridgeif_add_port(STA): tcpip callback timed out");
+
+    bool waiting_logged = false;
+    for (;;) {
+        br_ctx.err = ERR_VAL;
+        if (tcpip_callback(br_add_port_cb, &br_ctx) != ERR_OK ||
+            xSemaphoreTake(br_ctx.done, pdMS_TO_TICKS(3000)) != pdTRUE) {
+            ESP_LOGW(TAG, "STA bridge port: tcpip callback not completed, retrying");
+            vTaskDelay(pdMS_TO_TICKS(500));
+            continue;
+        }
+        if (br_ctx.err == ERR_OK) {
+            ESP_LOGI(TAG, "WiFi STA added to the bridge");
+            sta_pending_clear();
+            // Install hooks only now: bridgeif_add_port() replaced the port's input
+            // function, and the MAC-NAT hook must wrap the bridge's input.
+            init_ap_netif_hooks();
+            break;
+        }
+        if (br_ctx.err == ERR_INPROGRESS) {
+            if (!waiting_logged) {
+                ESP_LOGI(TAG, "STA bridge port: waiting for the bridge to start (Ethernet link-up)");
+                waiting_logged = true;
+            }
+            vTaskDelay(pdMS_TO_TICKS(250));
+            continue;
+        }
+        ESP_LOGE(TAG, "bridgeif_add_port(STA) failed: err %d", (int)br_ctx.err);
+        revert_to_ap_and_restart("bridgeif_add_port failed");
     }
-    if (ok) vSemaphoreDelete(ctx.done);   // on timeout the callback may still run: leak rather than free
-    return ok;
+    vTaskDelete(NULL);
 }
 
 /* In STA mode "connected" needs both the wired link and the upstream association */
@@ -349,7 +391,8 @@ static void wifi_ap_event_handler(void* arg, esp_event_base_t event_base,
                  connect_count);
     } else if (event_id == WIFI_EVENT_STA_START) {
         ESP_LOGI(TAG, "STA started");
-        init_ap_netif_hooks();   // hooks the WiFi bridge port: PCAP and (STA mode) MAC-NAT
+        // STA mode: hooks (PCAP + MAC-NAT) are installed by bridge_sta_port_task once the
+        // STA is a bridge port; installing them now would be overwritten by bridgeif_add_port().
         if (sta_ssid && sta_ssid[0]) esp_wifi_connect();
     } else if (event_id == WIFI_EVENT_STA_CONNECTED) {
         ESP_LOGI(TAG, "STA associated with upstream AP");
@@ -636,12 +679,9 @@ void bridge_init(const char* static_ip, const char* subnet_mask, const char* gat
     }
     ESP_ERROR_CHECK(esp_netif_attach(br_netif, br_glue));
 
-    if (wifi_sta_mode && !bridge_add_sta_port(br_netif, wifi_port_netif)) {
-        // Never boot-loop on a broken STA setup: go back to AP mode and reboot.
-        ESP_LOGE(TAG, "Could not add the WiFi STA to the bridge - reverting to AP mode and restarting");
-        set_config_param_int("wifi_mode", 0);
-        vTaskDelay(pdMS_TO_TICKS(200));
-        esp_restart();
+    if (wifi_sta_mode) {
+        // The STA port is added from a task once the bridge netif has been started
+        xTaskCreate(bridge_sta_port_task, "br_sta_port", 4096, NULL, 5, NULL);
     }
 
     // Set hostname after attach — lwip_netif is now valid
@@ -862,12 +902,31 @@ void app_main(void)
         get_config_param_str("sta_passwd", &sta_passwd);
         if (sta_passwd == NULL) sta_passwd = param_set_default("");
         if (wifi_sta_mode) {
-            ESP_LOGI(TAG, "WiFi mode: STA uplink (SSID '%s')", sta_ssid);
+            int pending = 0;
+            get_config_param_int("sta_pending", &pending);
+            if (pending) {
+                ESP_LOGE(TAG, "Previous STA start did not complete - reverting to AP mode");
+                set_config_param_int("wifi_mode", 0);
+                sta_pending_clear();
+                wifi_sta_mode = false;
+            } else {
+                set_config_param_int("sta_pending", 1);
+                ESP_LOGI(TAG, "WiFi mode: STA uplink (SSID '%s')", sta_ssid);
+            }
         }
     }
 
     // Initialize bridge
     bridge_init(static_ip, subnet_mask, gateway_addr, ap_mac, ap_ssid, ap_passwd);
+
+    if (wifi_sta_mode) {
+        // Clear the boot-loop guard after 60 s if nothing crashed
+        esp_timer_handle_t pending_timer;
+        const esp_timer_create_args_t pending_args = { .callback = sta_pending_timer_cb, .name = "sta_pending" };
+        if (esp_timer_create(&pending_args, &pending_timer) == ESP_OK) {
+            esp_timer_start_once(pending_timer, 60ULL * 1000000ULL);
+        }
+    }
 
     // Apply TX power setting from NVS (must be after esp_wifi_start)
     int tx_power_dbm = DEFAULT_TX_POWER_DBM;
