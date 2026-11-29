@@ -48,7 +48,6 @@
 #include "lwip/sys.h"
 #include "lwip/netif.h"
 #include "lwip/tcpip.h"
-#include "lwip/bridgeif.h"
 #include "freertos/semphr.h"
 #include "dhcpserver/dhcpserver.h"
 
