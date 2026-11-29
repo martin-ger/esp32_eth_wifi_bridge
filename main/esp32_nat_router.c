@@ -46,6 +46,10 @@
 #include "lwip/opt.h"
 #include "lwip/err.h"
 #include "lwip/sys.h"
+#include "lwip/netif.h"
+#include "lwip/tcpip.h"
+#include "lwip/bridgeif.h"
+#include "freertos/semphr.h"
 #include "dhcpserver/dhcpserver.h"
 
 #include "cmd_system.h"
@@ -219,6 +223,49 @@ void * led_status_thread(void * p)
 
         vTaskDelay(pdMS_TO_TICKS(1000));
     }
+}
+
+/* esp_netif_br_glue_add_wifi_port() only accepts a WiFi *AP* netif ("interface is not
+ * WiFi AP"), so in STA mode the STA port is added to the lwIP bridge directly. */
+extern struct netif *esp_netif_get_netif_impl(esp_netif_t *esp_netif);
+
+typedef struct {
+    struct netif *bridge;
+    struct netif *port;
+    err_t err;
+    SemaphoreHandle_t done;
+} br_add_port_ctx_t;
+
+static void br_add_port_cb(void *arg)   // runs on the tcpip thread
+{
+    br_add_port_ctx_t *ctx = (br_add_port_ctx_t *)arg;
+    ctx->err = bridgeif_add_port(ctx->bridge, ctx->port);
+    xSemaphoreGive(ctx->done);
+}
+
+static bool bridge_add_sta_port(esp_netif_t *bridge_netif, esp_netif_t *sta_netif)
+{
+    br_add_port_ctx_t ctx = {
+        .bridge = esp_netif_get_netif_impl(bridge_netif),
+        .port   = esp_netif_get_netif_impl(sta_netif),
+        .err    = ERR_VAL,
+        .done   = xSemaphoreCreateBinary(),
+    };
+    if (ctx.bridge == NULL || ctx.port == NULL || ctx.done == NULL) {
+        ESP_LOGE(TAG, "STA bridge port: missing lwIP netif (bridge=%p sta=%p)", ctx.bridge, ctx.port);
+        if (ctx.done) vSemaphoreDelete(ctx.done);
+        return false;
+    }
+    bool ok = false;
+    if (tcpip_callback(br_add_port_cb, &ctx) == ERR_OK &&
+        xSemaphoreTake(ctx.done, pdMS_TO_TICKS(3000)) == pdTRUE) {
+        ok = (ctx.err == ERR_OK);
+        if (!ok) ESP_LOGE(TAG, "bridgeif_add_port(STA) failed: err %d", (int)ctx.err);
+    } else {
+        ESP_LOGE(TAG, "bridgeif_add_port(STA): tcpip callback timed out");
+    }
+    if (ok) vSemaphoreDelete(ctx.done);   // on timeout the callback may still run: leak rather than free
+    return ok;
 }
 
 /* In STA mode "connected" needs both the wired link and the upstream association */
@@ -583,8 +630,18 @@ void bridge_init(const char* static_ip, const char* subnet_mask, const char* gat
     // Bridge glue: attach ports (this creates the lwIP bridge netif internally)
     esp_netif_br_glue_handle_t br_glue = esp_netif_br_glue_new();
     ESP_ERROR_CHECK(esp_netif_br_glue_add_port(br_glue, eth_port_netif));
-    ESP_ERROR_CHECK(esp_netif_br_glue_add_wifi_port(br_glue, wifi_port_netif));
+    if (!wifi_sta_mode) {
+        ESP_ERROR_CHECK(esp_netif_br_glue_add_wifi_port(br_glue, wifi_port_netif));
+    }
     ESP_ERROR_CHECK(esp_netif_attach(br_netif, br_glue));
+
+    if (wifi_sta_mode && !bridge_add_sta_port(br_netif, wifi_port_netif)) {
+        // Never boot-loop on a broken STA setup: go back to AP mode and reboot.
+        ESP_LOGE(TAG, "Could not add the WiFi STA to the bridge - reverting to AP mode and restarting");
+        set_config_param_int("wifi_mode", 0);
+        vTaskDelay(pdMS_TO_TICKS(200));
+        esp_restart();
+    }
 
     // Set hostname after attach — lwip_netif is now valid
     esp_netif_set_hostname(br_netif, hostname);
