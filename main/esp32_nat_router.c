@@ -227,6 +227,8 @@ void * led_status_thread(void * p)
 /* esp_netif_br_glue_add_wifi_port() only accepts a WiFi *AP* netif ("interface is not
  * WiFi AP"), so in STA mode the STA port is added to the lwIP bridge directly. */
 extern struct netif *esp_netif_get_netif_impl(esp_netif_t *esp_netif);
+// lwIP bridgeif API (netif/bridgeif.h is not reachable from this component's include path)
+extern err_t bridgeif_add_port(struct netif *bridgeif, struct netif *portif);
 
 typedef struct {
     struct netif *bridge;
