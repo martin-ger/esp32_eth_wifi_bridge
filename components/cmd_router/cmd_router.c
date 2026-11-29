@@ -149,7 +149,7 @@ void preprocess_string(char* str)
 /* Keys whose value must never reach the console, the log, or syslog. */
 static bool is_secret_param(const char *name)
 {
-    static const char *const secrets[] = { "ap_passwd", "web_password", "rc_hostkey" };
+    static const char *const secrets[] = { "ap_passwd", "sta_passwd", "web_password", "rc_hostkey" };
     for (size_t i = 0; i < sizeof(secrets) / sizeof(secrets[0]); i++) {
         if (strcmp(name, secrets[i]) == 0) return true;
     }
