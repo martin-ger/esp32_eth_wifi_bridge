@@ -73,7 +73,7 @@ setTimeout(\"location.href = '/'\", 10000);\
 </table>\
 </form>"
 
-/* WiFi mode section - uses: ap_chk, sta_chk, sta_ssid */
+/* WiFi mode section - uses: ap_chk, sta_chk, sta_ssid, pw_placeholder */
 #define CONFIG_CHUNK_WIFIMODE "\
 <h2>WiFi Mode</h2>\
 <form action='' method='GET'>\
@@ -84,7 +84,8 @@ setTimeout(\"location.href = '/'\", 10000);\
 <label><input type='radio' name='wifi_mode' value='sta' %s> Station (uplink)</label>\
 </td></tr>\
 <tr><td>Uplink SSID</td><td><input type='text' name='sta_ssid' value='%s' placeholder='Upstream WiFi name'/></td></tr>\
-<tr><td>Uplink Password</td><td><input type='text' name='sta_password' placeholder='unchanged'/></td></tr>\
+<tr><td>Uplink Password</td><td><input type='text' name='sta_password' placeholder='%s'/><br/>\
+<label style='font-size:0.85rem;'><input type='checkbox' name='sta_open' value='1'> Open network (clear the stored password)</label></td></tr>\
 <tr><td></td><td><input type='submit' value='Save &amp; Reboot' class='ok-button'/></td></tr>\
 </table>\
 <small>Station mode joins an existing WiFi and bridges the wired side to it (IPv4/ARP, MAC-NAT). The AP and the built-in DHCP server are unavailable; the upstream DHCP server serves all clients.</small>\
