@@ -2,6 +2,7 @@ build/**
 build_eth_sta/**
 build_w5500_c3/**
 build_w5500_s3/**
+build_esp32_poe_iso/**
 .pio*
 .vscode
 .vscode/*
