@@ -14,7 +14,7 @@ All settings are managed through a browser-based web interface or via the serial
 
 ## Supported Hardware
 
-Three compile-time variants are provided. All expose the same feature set and CLI.
+Four compile-time variants are provided. All expose the same feature set and CLI.
 
 ### WT32-ETH01 (default)
 
@@ -31,6 +31,24 @@ ESP32 module with an integrated LAN8720 Ethernet PHY.
 | PHY power | GPIO 16 |
 | Status LED | none by default; set with `set_led_gpio` (e.g. `set_led_gpio 2`) |
 | Serial | 115200 bps (UART0) |
+
+### Olimex ESP32-POE-ISO
+
+ESP32 board with galvanically isolated PoE and an on-board LAN8710A Ethernet PHY (uses the compatible `LAN8720` IDF driver).
+
+| Parameter | Value |
+|-----------|-------|
+| SoC | ESP32 (dual-core 240 MHz) |
+| Flash | 4 MB |
+| Ethernet PHY | LAN8710A (internal EMAC) |
+| Ethernet MDC | GPIO 23 |
+| Ethernet MDIO | GPIO 18 |
+| PHY address | 0 |
+| PHY power | GPIO 12 (PHY reset disabled: `-1`) |
+| RMII 50 MHz clock | Internal output on GPIO 17 |
+| Serial | 115200 bps (USB-UART, `/dev/ttyUSB0`) |
+
+> **Hardware note:** Disconnect any active PoE Ethernet cable before connecting USB for flashing or serial monitoring.
 
 ### ESP32-C3 SuperMini + W5500
 
@@ -350,7 +368,7 @@ Connect via serial at 115200 bps, or via the remote console.
 
 ## Building
 
-Requires ESP-IDF v5.x. Source the ESP-IDF environment first:
+Requires ESP-IDF v5.x (v5.3+ recommended). Source the ESP-IDF environment first:
 
 ```bash
 . $IDF_PATH/export.sh
@@ -376,6 +394,31 @@ To reconfigure before building:
 
 ```bash
 idf.py -B build_eth_sta menuconfig
+```
+
+### Olimex ESP32-POE-ISO
+
+```bash
+./build_firmware_esp32_poe_iso.sh
+```
+
+Performs a clean build targeting `esp32` and copies binaries to `firmware_esp32_poe_iso/`:
+
+```
+firmware_esp32_poe_iso/
+├── bootloader.bin
+├── partition-table.bin
+├── ota_data_initial.bin
+└── esp32_eth_wifi_bridge.bin
+```
+
+To reconfigure before building:
+
+```bash
+idf.py -B build_esp32_poe_iso \
+  -D SDKCONFIG=sdkconfig.esp32_poe_iso \
+  -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.defaults.esp32_poe_iso" \
+  set-target esp32 menuconfig
 ```
 
 ### ESP32-C3 + W5500
@@ -439,6 +482,17 @@ esptool.py --chip esp32 --port /dev/ttyUSB0 --baud 460800 \
   0x20000 firmware/esp32_eth_wifi_bridge.bin
 ```
 
+### Olimex ESP32-POE-ISO
+
+```bash
+esptool.py --chip esp32 --port /dev/ttyUSB0 --baud 460800 \
+  write_flash \
+  0x1000  firmware_esp32_poe_iso/bootloader.bin \
+  0x8000  firmware_esp32_poe_iso/partition-table.bin \
+  0xf000  firmware_esp32_poe_iso/ota_data_initial.bin \
+  0x20000 firmware_esp32_poe_iso/esp32_eth_wifi_bridge.bin
+```
+
 ### ESP32-C3 + W5500
 
 ```bash
@@ -495,7 +549,7 @@ factory_reset
 **esptool (full flash wipe)**
 
 ```bash
-# ESP32 (WT32-ETH01)
+# ESP32 (WT32-ETH01 / Olimex ESP32-POE-ISO)
 esptool.py --chip esp32 --port /dev/ttyUSB0 erase_flash
 
 # ESP32-C3 + W5500
