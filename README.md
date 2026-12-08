@@ -278,7 +278,9 @@ Connect via serial at 115200 bps, or via the remote console.
 | Command | Description |
 |---------|-------------|
 | `show config` | AP and Ethernet configuration |
+| `set_wifi_mode <ap\|sta>` | Set WiFi mode to AP, or STATION |
 | `set_ap <ssid> <password>` | Set WiFi AP credentials |
+| `set_sta <ssid> <password>`| Set WiFi STATION credentials |
 | `set_ap_mac <mac>` | Override AP MAC address |
 | `set_ap_hidden <on\|off>` | Hide or show AP SSID |
 | `set_ap_auth <wpa2\|wpa3\|wpa2wpa3>` | Set AP authentication mode |
