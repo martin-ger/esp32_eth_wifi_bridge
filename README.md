@@ -124,6 +124,14 @@ restart
 
 An 802.11 station can only exchange frames with its AP using its own MAC address, so the bridge performs **MAC-NAT**: outgoing frames from wired devices get the WiFi MAC as Ethernet source (including the ARP sender address), and unicast replies are mapped back to the right wired device by IPv4 address (`sta_nat` shows the table, up to 16 devices). DHCP requests get the broadcast flag so the upstream server's replies reach the wired device. The bridge itself uses the WiFi MAC, so its management IP works from the upstream network.
 
+Use the command `sta_nat` to view the current **MAC-NAT** table.
+
+```
+STA MAC-NAT (STA MAC d8:bf:c0:99:1b:1c):
+  192.168.1.23 -> aa:bb:cc:dd:ee:ff
+  192.168.1.40 -> 11:22:33:44:55:66
+```
+
 Limitations: IPv4/ARP only (no IPv6), the built-in DHCP server and the AP are disabled in this mode, and WiFi throughput applies. Switch back with `set_wifi_mode ap`.
 
 ## Web Interface
