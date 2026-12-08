@@ -869,6 +869,24 @@ static esp_err_t config_get_handler(httpd_req_t *req)
                 esp_timer_start_once(restart_timer, 500000);
             }
 
+            /* Handle WiFi mode (AP / STA uplink with MAC-NAT) */
+            if (httpd_query_key_value(buf, "wifi_mode_save", param1, sizeof(param1)) == ESP_OK) {
+                if (httpd_query_key_value(buf, "wifi_mode", param1, sizeof(param1)) == ESP_OK) {
+                    set_config_param_int("wifi_mode", strcmp(param1, "sta") == 0 ? 1 : 0);
+                }
+                if (httpd_query_key_value(buf, "sta_ssid", param1, sizeof(param1)) == ESP_OK) {
+                    preprocess_string(param1);
+                    set_config_param_str("sta_ssid", param1);
+                }
+                if (httpd_query_key_value(buf, "sta_open", param3, sizeof(param3)) == ESP_OK) {
+                    set_config_param_str("sta_passwd", "");          // "Open network" ticked: no password
+                } else if (httpd_query_key_value(buf, "sta_password", param2, sizeof(param2)) == ESP_OK) {
+                    preprocess_string(param2);
+                    if (strlen(param2) > 0) set_config_param_str("sta_passwd", param2);  // empty = keep
+                }
+                esp_timer_start_once(restart_timer, 500000);
+            }
+
             /* Handle AP settings */
             if (httpd_query_key_value(buf, "ap_ssid", param1, sizeof(param1)) == ESP_OK) {
                 ESP_LOGI(TAG, "Found URL query parameter => ap_ssid=%s", param1);
@@ -1192,6 +1210,16 @@ static esp_err_t config_get_handler(httpd_req_t *req)
         auth_sel0, auth_sel1, auth_sel2,
         ap_en_checked, ap_open_checked, ap_hidden_checked);
     SEND_CHUNK(req, section, HTTPD_RESP_USE_STRLEN);
+
+    /* Chunk 4b: WiFi mode (AP / STA uplink) */
+    {
+        char safe_sta_ssid[100];
+        html_escape_to(safe_sta_ssid, sizeof(safe_sta_ssid), sta_ssid ? sta_ssid : "");
+        snprintf(section, sizeof(section), CONFIG_CHUNK_WIFIMODE,
+                 wifi_sta_mode ? "" : "checked", wifi_sta_mode ? "checked" : "", safe_sta_ssid,
+                 (sta_passwd && sta_passwd[0]) ? "unchanged" : "none set (open network)");
+        SEND_CHUNK(req, section, HTTPD_RESP_USE_STRLEN);
+    }
 
     /* Chunk 5: Management IP Settings */
     snprintf(section, sizeof(section), CONFIG_CHUNK_MGMT_IP,

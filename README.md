@@ -90,8 +90,8 @@ With the INT/RST solder bridges open (factory state) the defaults use `INT=-1` (
 
 ## Features
 
-- Transparent Layer 2 bridging between Ethernet and WiFi AP
-- WiFi AP with configurable SSID, password, channel, and authentication (WPA2/WPA3)
+- Transparent Layer 2 bridging between Ethernet and WiFi AP, or WiFi STA (station)
+- WiFi AP or STA (Station) with configurable SSID, password, channel, and authentication (WPA2/WPA3)
 - Optional management IP (static or DHCP) for web and remote access
 - Optional built-in DHCP server — serves Ethernet and WiFi clients from a single configurable pool
 - Packet capture to Wireshark over TCP (PCAP streaming, promiscuous mode)
@@ -111,6 +111,28 @@ With the INT/RST solder bridges open (factory state) the defaults use `INT=-1` (
 - Flickering: network traffic activity
 
 ---
+
+## STA Mode (bridge to an existing WiFi)
+
+Instead of acting as an access point, the bridge can join an existing WiFi network and bridge it to the Ethernet port:
+
+```
+set_wifi_mode sta
+set_sta MyHomeWiFi MyPassword
+restart
+```
+
+An 802.11 station can only exchange frames with its AP using its own MAC address, so the bridge performs **MAC-NAT**: outgoing frames from wired devices get the WiFi MAC as Ethernet source (including the ARP sender address), and unicast replies are mapped back to the right wired device by IPv4 address (`sta_nat` shows the table, up to 16 devices). DHCP requests get the broadcast flag so the upstream server's replies reach the wired device. The bridge itself uses the WiFi MAC, so its management IP works from the upstream network.
+
+Use the command `sta_nat` to view the current **MAC-NAT** table.
+
+```
+STA MAC-NAT (STA MAC d8:bf:c0:99:1b:1c):
+  192.168.1.23 -> aa:bb:cc:dd:ee:ff
+  192.168.1.40 -> 11:22:33:44:55:66
+```
+
+Limitations: IPv4/ARP only (no IPv6), the built-in DHCP server and the AP are disabled in this mode, and WiFi throughput applies. Switch back with `set_wifi_mode ap`.
 
 ## Web Interface
 
@@ -264,12 +286,15 @@ Connect via serial at 115200 bps, or via the remote console.
 | Command | Description |
 |---------|-------------|
 | `show config` | AP and Ethernet configuration |
+| `set_wifi_mode <ap\|sta>` | Set WiFi mode to AP, or STATION |
 | `set_ap <ssid> <password>` | Set WiFi AP credentials |
+| `set_sta <ssid> <password>`| Set WiFi STATION credentials |
 | `set_ap_mac <mac>` | Override AP MAC address |
 | `set_ap_hidden <on\|off>` | Hide or show AP SSID |
 | `set_ap_auth <wpa2\|wpa3\|wpa2wpa3>` | Set AP authentication mode |
 | `set_ap_channel <0-13>` | Set AP WiFi channel (0=auto) |
 | `set_wifi_country <CC>` | Set WiFi regulatory country code (2-char ISO 3166, e.g. `US`, `DE`; use `01` for world-safe) |
+| `sta_nat` | Prints  the table of wired devices the bridge currently knows about. (WiFi Mode STA only) |
 | `ap <enable\|disable>` | Enable or disable AP interface |
 | `set_mgmt_ip <ip> <mask> <gw>` | Set static management IP |
 | `set_mgmt_ip dhcp` | Revert management IP to DHCP |
