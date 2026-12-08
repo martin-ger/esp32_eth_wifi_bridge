@@ -90,8 +90,8 @@ With the INT/RST solder bridges open (factory state) the defaults use `INT=-1` (
 
 ## Features
 
-- Transparent Layer 2 bridging between Ethernet and WiFi AP
-- WiFi AP with configurable SSID, password, channel, and authentication (WPA2/WPA3)
+- Transparent Layer 2 bridging between Ethernet and WiFi AP, or WiFi STA (station)
+- WiFi AP or STA (Station) with configurable SSID, password, channel, and authentication (WPA2/WPA3)
 - Optional management IP (static or DHCP) for web and remote access
 - Optional built-in DHCP server — serves Ethernet and WiFi clients from a single configurable pool
 - Packet capture to Wireshark over TCP (PCAP streaming, promiscuous mode)
